@@ -1,12 +1,14 @@
 import * as T from 'three'
 import R from '@dimforge/rapier3d-compat'
 import { clamp, type Engine, type Host } from './stage'
-import { Hotel, size, vaultIndex, position, cell, storey } from './hotel'
+import { Hotel, size, position, cell, storey } from './hotel'
 import { box, buildStreet } from './street'
 
 export const initial = () => ({
   seconds: 90,
   broken: 0,
+  collected: 0,
+  chain: 0,
   shots: 0,
   pulse: 0,
   open: false,
@@ -32,13 +34,16 @@ export async function city(
   const sun = new T.DirectionalLight(0xffedd1, 2.3)
   sun.position.set(-12, 35, 10)
   sun.castShadow = true
-  sun.shadow.mapSize.set(1024, 1024)
+  const shadowSize = matchMedia('(any-pointer:coarse)').matches ? 1024 : 2048
+  sun.shadow.mapSize.set(shadowSize, shadowSize)
   Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, far: 100 })
   sun.shadow.normalBias = 0.036
   renderer.shadowMap.enabled = true
+  renderer.shadowMap.autoUpdate = false
   renderer.shadowMap.type = T.PCFShadowMap
   const flash = new T.PointLight(0xff9723, 0, 24)
-  scene.add(sun, new T.HemisphereLight(0xfffcf6, 0xb3bfd9, 1.52), flash)
+  const skyLight = new T.HemisphereLight(0xfffcf6, 0xb3bfd9, 1.52)
+  scene.add(sun, skyLight, flash)
   const world = new R.World({ x: 0, y: -17, z: 0 })
   world.timestep = 1 / 60
   world.createCollider(R.ColliderDesc.cuboid(100, 0.1, 100).setTranslation(0, -0.1, 0))
@@ -74,14 +79,19 @@ export async function city(
     world.createCollider(R.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setRestitution(0.19), body)
     return body
   }
-  function reset() {
+  function reset(level: number) {
     Object.assign(hud, initial())
     Object.assign(input, controls())
     t = sim = collect = cooldown = 0
-    yaw = 0.565
-    pitch = 0.093
-    camera.position.set(12.7, 2.23, 21.5)
-    hotel = new Hotel()
+    yaw = [0.565, -0.28, 0.84][level]
+    pitch = [0.093, 0.27, 0.16][level]
+    camera.position.set([12.7, -6, 19][level], 2.23, [21.5, 20, 15.5][level])
+    hotel = new Hotel(level)
+    hud.seconds = hotel.mission.time
+    sun.color.set([0xfff4de, 0xffb478, 0x9caafa][level])
+    sun.intensity = [2.65, 2.2, 0.8][level]
+    skyLight.intensity = [1.84, 1.3, 1][level]
+    street.sky.material.color.set([0xffffff, 0xffb38b, 0x485980][level])
     safe.visible = false
     name.visible = true
     flash.intensity = 0
@@ -103,7 +113,11 @@ export async function city(
         R.ColliderDesc.cuboid(cell * 0.49, storey * 0.49, cell * 0.49).setTranslation(x, y, z),
       )
     })
-    for (const { mesh, x, z, angle } of vehicles) {
+    renderer.shadowMap.needsUpdate = true
+    for (const { mesh, x, z, angle, shadow } of vehicles) {
+      shadow.position.set(x, 0.022, z)
+      shadow.material.opacity = 0.96
+      shadow.rotation.z = angle
       mesh.position.set(x, 0.84, z)
       mesh.rotation.set(0, angle, 0)
       pieces.push({ mesh, body: makeBody(mesh, 2, 1.61, 4.48), age: 0, car: true })
@@ -169,17 +183,10 @@ export async function city(
     }
     if (ids.length > 0) {
       hud.broken = size - hotel.active.size
+      hud.chain = ids.length
       name.visible = [8, 9, 10, 11].every((i) => hotel.active.has(i))
     }
-    if (hotel.open && !hud.open) {
-      hud.open = true
-      const point = position(vaultIndex)
-      safe.position.set(point.x, point.y, 6.82)
-      safe.rotation.set(0, 0.36, 0)
-      safe.visible = true
-      falling = makeBody(safe, 1.9, 1.9, 1.86)
-      falling.setLinvel({ x: 1, y: 1, z: 3 }, true)
-    }
+    releaseSafe()
     for (const { mesh, body, car } of pieces) {
       const dist = mesh.position.distanceTo(p)
       if (dist > 9) continue
@@ -198,7 +205,18 @@ export async function city(
     flash.intensity = 1400
     sound.play(1850, 75, 1.38, 1.42, true)
   }
+  function releaseSafe() {
+    if (!hotel.open || hud.open) return
+    hud.open = true
+    const point = position(hotel.target)
+    safe.position.set(point.x, point.y, 6.82)
+    safe.rotation.set(0, 0.36, 0)
+    safe.visible = true
+    falling = makeBody(safe, 1.9, 1.9, 1.86)
+    falling.setLinvel({ x: 1, y: 1, z: 3 }, true)
+  }
   function physics(dt: number) {
+    renderer.shadowMap.needsUpdate = !!falling || pieces.some((part) => !part.body.isSleeping())
     sim += dt
     while (sim >= 1 / 60) {
       world.step()
@@ -217,6 +235,11 @@ export async function city(
       mesh.position.copy(body.translation())
       mesh.quaternion.copy(body.rotation())
     }
+    for (const { mesh, shadow } of vehicles) {
+      shadow.position.set(mesh.position.x, 0.022, mesh.position.z)
+      shadow.material.opacity = clamp(1.38 - mesh.position.y * 0.5, 0.1, 0.96)
+      shadow.rotation.z = mesh.rotation.y
+    }
     for (const p of puff) {
       if (!p.sprite.visible) continue
       p.age += dt
@@ -230,20 +253,27 @@ export async function city(
     if (falling) {
       safe.position.copy(falling.translation())
       safe.quaternion.copy(falling.rotation())
-      hud.ready = safe.position.y < 4
+      hud.ready = safe.position.y < 4 && camera.position.distanceTo(safe.position) <= hotel.mission.range
     }
     if (collect > 0) {
       collect += dt
       safe.position.lerp(camera.position, Math.min(1, dt * 6))
-      if (collect > 0.48) end(true, t)
+      if (collect > 0.48) {
+        collect = 0
+        safe.visible = hud.open = hud.ready = false
+        hud.collected = hotel.collected
+        if (hotel.complete) end(true, t)
+        else releaseSafe()
+      }
     }
   }
   function frame(dt: number, playing: boolean) {
     if (playing) {
       t += dt
-      hud.seconds = Math.max(0, Math.ceil(90 - t))
+      hud.seconds = Math.max(0, Math.ceil(hotel.mission.time - t))
       cooldown -= dt
       hud.pulse = Math.max(0, hud.pulse - dt * 4.6)
+      if (cooldown < -0.55) hud.chain = 0
       flash.intensity *= Math.exp(-dt * 16)
       yaw -= input.dx + dt * 1.4 * (+held.has('ArrowRight') - +held.has('ArrowLeft'))
       pitch = clamp(pitch - input.dy + dt * (+held.has('ArrowUp') - +held.has('ArrowDown')), -0.97, 1.29)
@@ -277,23 +307,25 @@ export async function city(
       if (hud.ready && held.has('KeyE')) pickup()
       physics(dt)
       sound.air(490, 0.065)
-      if (t >= 90 && !collect) end(false, t)
+      if (t >= hotel.mission.time && !collect && !hotel.complete) end(false, t)
     }
     camera.fov = (aspect < 0.82 ? 77 : 58) * (input.zoom ? 0.69 : 1)
     camera.aspect = aspect
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
-    if (hud.open) {
-      marker.copy(safe.position)
-      marker.y += 2
+    if (!hotel.complete) {
+      if (hud.open) {
+        marker.copy(safe.position)
+        marker.y += 2
+      } else marker.copy(position(hotel.target))
+      hud.range = Math.ceil(camera.position.distanceTo(hud.open ? safe.position : marker))
       marker.project(camera)
       hud.tx = clamp(50 + marker.x * 50, 8, 92)
       hud.ty = clamp(50 - marker.y * 50, 18, 78)
-      hud.range = Math.round(camera.position.distanceTo(safe.position))
     }
   }
   function pickup() {
-    if (!hud.ready || collect > 0) return
+    if (!hud.ready || collect > 0 || !hotel.collect(camera.position.distanceTo(safe.position))) return
     collect = 0.01
     if (falling) {
       world.removeRigidBody(falling)

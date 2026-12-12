@@ -5,6 +5,11 @@ export const width = 4,
   storey = 3.4
 export const size = width * depth * levels
 export const vaultIndex = size - width + 2
+export const contracts = [
+  { name: '顶层委托', time: 90, range: 30, targets: [vaultIndex] },
+  { name: '双翼档案', time: 72, range: 12, targets: [44, 71] },
+  { name: '夜幕清场', time: 55, range: 8, targets: [35, 56, 70] },
+] as const
 export function position(index: number) {
   const floor = Math.floor(index / (width * depth))
   return {
@@ -14,9 +19,25 @@ export function position(index: number) {
   }
 }
 export class Hotel {
+  mission: (typeof contracts)[number]
+  collected = 0
+  constructor(level = 0) {
+    this.mission = contracts[level]
+  }
+  get target() {
+    return this.mission.targets[this.collected]
+  }
+  get complete() {
+    return this.collected === this.mission.targets.length
+  }
+  collect(distance: number) {
+    if (!this.open || distance > this.mission.range) return false
+    this.collected++
+    return true
+  }
   active = new Set(Array.from({ length: size }, (_, i) => i))
   get open() {
-    return !this.active.has(vaultIndex)
+    return !this.complete && !this.active.has(this.target)
   }
   hit(x: number, y: number, z: number) {
     const broken: number[] = []

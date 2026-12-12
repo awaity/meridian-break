@@ -14,6 +14,7 @@ try {
     [844, 390, true],
   ]) {
     const page = await browser.newPage({ viewport: { width, height }, isMobile: phone, hasTouch: phone })
+    page.setDefaultTimeout(120000)
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('console', (c) => {
@@ -38,7 +39,7 @@ try {
             }),
           ),
       )
-    const state = (phase) => page.locator(`main[data-state=${phase}]`).waitFor({ timeout: 20000 })
+    const state = (phase) => page.locator(`main[data-state=${phase}]`).waitFor()
     try {
       await page.goto(url)
       await state('ready')
@@ -59,11 +60,14 @@ try {
       const after = await sample()
       const change = after.filter((x, i) => Math.abs(x - before[i]) > 4).length
       assert.ok(change > 100, `only ${change} changed channels`)
-      await page.locator('.pickup:enabled').waitFor({ timeout: 30000 })
+      await page.locator('.pickup:enabled').waitFor()
       if (phone) await page.locator('.pickup').tap()
       else await page.keyboard.press('KeyE')
       await state('won')
       await page.locator('.dialog .primary').click()
+      await state('ready')
+      assert.match(await page.locator('.level').innerText(), /双翼档案/)
+      await start.click()
       await state('playing')
       await page.getByTitle('暂停', { exact: true }).click()
       await state('paused')

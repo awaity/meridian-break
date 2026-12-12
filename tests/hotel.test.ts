@@ -1,6 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Hotel, position, size, vaultIndex } from '../src/game/hotel.ts'
+import { Hotel, position, size, vaultIndex, contracts } from '../src/game/hotel.ts'
+for (const [level, contract] of contracts.entries())
+  test(`recover every target: ${contract.name}`, () => {
+    const h = new Hotel(level)
+    assert.equal(h.collect(0), false)
+    for (const id of contract.targets) {
+      assert.equal(h.target, id)
+      const { x, y, z } = position(id)
+      h.hit(x, y, z)
+      assert.ok(h.open)
+      assert.equal(h.collect(contract.range + 1), false)
+      assert.ok(h.collect(contract.range))
+    }
+    assert.ok(h.complete)
+    assert.equal(h.collect(0), false)
+  })
 test('localized impacts, load propagation and safe release', () => {
   const hotel = new Hotel()
   assert.deepEqual(hotel.hit(50, 0, 50), [])

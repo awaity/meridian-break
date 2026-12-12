@@ -12,6 +12,8 @@ import {
   Zap,
 } from '@lucide/vue'
 import Tools from './Tools.vue'
+import Level from './Level.vue'
+import { contracts } from './game/hotel'
 import { useStage } from './game/stage'
 import { initial, controls, city } from './game/city'
 const hud = reactive(initial()),
@@ -24,6 +26,11 @@ function release() {
   look = -1
 }
 const {
+  level,
+  choose,
+  quality,
+  resolution,
+  cycleQuality,
   canvas,
   phase,
   start,
@@ -39,7 +46,7 @@ const {
   held,
   key,
   again,
-} = useStage('meridian', (host) => city(host, hud, input), release)
+} = useStage('meridian', contracts.length, (host) => city(host, hud, input), release)
 function aim(e: PointerEvent) {
   if (phase.value !== 'playing') return
   if (e.type === 'pointerdown') {
@@ -94,7 +101,8 @@ function walk(e: PointerEvent) {
     />
     <Tools
       :playing="phase === 'playing'"
-      v-bind="{ muted, full, canExpand }"
+      v-bind="{ muted, full, canExpand, quality, resolution }"
+      @quality="cycleQuality"
       @volume="volume"
       @expand="expand"
       @pause="pause"
@@ -102,14 +110,32 @@ function walk(e: PointerEvent) {
     <aside>
       <Diamond />
       <div>
-        <strong>{{ phase === 'ready' ? '破拆行动' : hud.open ? '回收保险箱' : '子午线酒店' }}</strong>
+        <strong>{{
+          phase === 'ready'
+            ? '破拆行动'
+            : hud.open
+              ? '回收保险箱'
+              : `回收 ${hud.collected}/${contracts[level].targets.length}`
+        }}</strong>
         <small>{{ phase === 'ready' ? '子午线酒店' : `破拆 ${hud.broken}/72` }}</small>
       </div>
       <b>{{ hud.seconds }}s</b>
     </aside>
+    <Level
+      v-if="phase === 'ready'"
+      :level="level"
+      :name="contracts[level].name"
+      :best="best"
+      @choose="choose"
+      >{{ contracts[level].targets.length }} 个保险箱</Level
+    >
     <button v-if="phase === 'ready'" class="primary begin" @click="start"><Play />开始行动</button>
     <template v-else-if="phase === 'playing'">
       <Crosshair class="aim" />
+      <span class="objective" v-if="!hud.open" :style="{ left: hud.tx + '%', top: hud.ty + '%' }"
+        ><Diamond />{{ hud.range }} m</span
+      >
+      <output v-if="hud.chain > 1">连锁破拆 ×{{ hud.chain }}</output>
       <button
         v-if="hud.open"
         class="pickup"
@@ -148,13 +174,22 @@ function walk(e: PointerEvent) {
         }}
       </h1>
       <p v-if="phase !== 'loading' && phase !== 'error'">
-        破拆 {{ hud.broken }}/72　脉冲 {{ hud.shots }} 次
+        {{ contracts[level].name }}　已回收 {{ hud.collected }}/{{ contracts[level].targets.length
+        }}<br />破拆 {{ hud.broken }}/72　脉冲 {{ hud.shots }} 次
       </p>
       <p v-if="best" class="best">最快回收　{{ best.toFixed(2) }} 秒</p>
       <button class="primary" v-if="phase === 'paused'" @click="start"><Play />继续</button>
       <button
+        class="primary"
+        v-if="phase === 'won' && level < contracts.length - 1"
+        @click="choose(level + 1)"
+      >
+        下一关
+      </button>
+      <button v-if="['won', 'lost', 'paused'].includes(phase)" @click="choose(level)">返回选关</button>
+      <button
         v-if="phase !== 'error' && phase !== 'loading'"
-        :class="{ primary: phase !== 'paused' }"
+        :class="{ primary: phase === 'lost' || (phase === 'won' && level === contracts.length - 1) }"
         @click="again"
       >
         <RotateCcw />重新行动
@@ -225,6 +260,40 @@ aside small {
   color: var(--accent);
   border: 1px solid currentColor;
   padding: 6px 10px;
+}
+.objective,
+output {
+  position: absolute;
+  pointer-events: none;
+  color: var(--accent);
+  translate: -50% -50%;
+  font-weight: bold;
+  text-shadow: 1px 1px 2px #060708;
+  filter: drop-shadow(0 1px 3px #000a);
+}
+.objective svg {
+  display: block;
+  margin: auto;
+  fill: #ffbb1433;
+}
+output {
+  top: 25%;
+  left: 50%;
+}
+@media (max-width: 375px) {
+  aside svg,
+  aside b {
+    display: none;
+  }
+}
+@media (min-height: 1350px) {
+  aside,
+  .begin,
+  .pickup,
+  .objective,
+  output {
+    zoom: 1.6;
+  }
 }
 .walk {
   left: var(--x);
